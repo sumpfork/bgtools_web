@@ -101,7 +101,11 @@ class AdvancedDomDivForm(FlaskForm):
         argv = []
         for dest, action in self.actions.items():
             value = self[dest].data
-            if value in (None, "", [], False) or value == action.default:
+            # select values are strings, so compare those to the default as strings
+            if value in (None, "", [], False) or value in (
+                action.default,
+                str(action.default),
+            ):
                 continue
             flag = _flag(action)
             if isinstance(action, argparse._StoreTrueAction):
