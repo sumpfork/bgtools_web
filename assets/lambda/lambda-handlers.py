@@ -12,11 +12,13 @@ import apig_wsgi
 import boto3
 import domdiv
 import domdiv.db
+from advanced_form import AdvancedDomDivForm
 from chitbox_form import ChitboxForm
 from domdiv_form import DomDivForm
 from flask import (
     Flask,
     abort,
+    flash,
     jsonify,
     redirect,
     render_template,
@@ -31,6 +33,7 @@ from tuckbox_form import TuckboxForm
 
 PAGES = {
     "dominion_dividers": "Dominion Dividers",
+    "dominion_dividers_advanced": "Dominion Dividers (Advanced)",
     "chitboxes": "Bits Boxes",
     "tuckboxes": "Card Tuckboxes",
 }
@@ -133,6 +136,29 @@ def dominion_dividers():
     return r
 
 
+@flask_app.route("/advanced/", methods=["GET", "POST"])
+def dominion_dividers_advanced():
+    form = AdvancedDomDivForm(font_dir=os.environ.get("FONT_DIR"))
+    if form.validate_on_submit():
+        try:
+            buf = form.generate()
+        except ValueError as e:
+            flash(str(e), "danger")
+        else:
+            download_url = upload_pdf_to_s3(buf, "dominion_dividers")
+            logger.info(f"redirecting to: {download_url}")
+            return redirect(download_url)
+    return render_template(
+        "index.html",
+        pages=PAGES,
+        form=form,
+        active="dominion_dividers_advanced",
+        static_url=os.environ["STATIC_WEB_URL"],
+        form_target=url_for("dominion_dividers_advanced"),
+        ga_config=os.environ.get("GA_CONFIG", ""),
+    )
+
+
 @flask_app.route("/tuckboxes/", methods=["GET", "POST"])
 def tuckboxes():
     form = TuckboxForm()
@@ -189,6 +215,8 @@ def preview(tag):
     logger.info(f"preview call for {tag}, request is {request}, form is {request.form}")
     if tag == "dominion_dividers":
         form = DomDivForm(request.form, font_dir=os.environ.get("FONT_DIR"))
+    elif tag == "dominion_dividers_advanced":
+        form = AdvancedDomDivForm(request.form, font_dir=os.environ.get("FONT_DIR"))
     elif tag == "chitboxes":
         form = ChitboxForm(request.form)
     elif tag == "tuckboxes":
@@ -199,7 +227,10 @@ def preview(tag):
     logger.info(f"validates: {form.validate()}")
     logger.info(f"errors: {form.errors}")
     if form.validate():
-        buf = form.generate(num_pages=1, files=request.files)
+        try:
+            buf = form.generate(num_pages=1, files=request.files)
+        except ValueError as e:
+            return jsonify({"error": str(e)})
         buf = base64.b64encode(buf.getvalue()).decode("ascii")
         r = jsonify({"preview_pdf": buf})
         logger.info(f"reponse: {r}")
