@@ -16,3 +16,10 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+
+# Listed as a regular (not default) index so it's searched before any user-level indexes,
+# which keeps private mirrors out of uv.lock.
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
