@@ -13,7 +13,7 @@ import wtforms.fields as wtf_fields
 from domdiv import config_options, db
 from flask_wtf import FlaskForm
 from loguru import logger
-from wtforms.validators import Optional, Regexp
+from wtforms.validators import NumberRange, Optional, ValidationError
 
 # Paths, debugging/CLI-only options, and options the server pins.
 EXCLUDED = {
@@ -30,8 +30,15 @@ EXCLUDED = {
     "preview_resolution",
     "tab_artwork_resolution",
 }
-# Untyped options only get a text box when listed here, so a future path option is never exposed by accident.
-FREE_TEXT = {"papersize", "size", "minmargin"}
+# Untyped options only get a text box when listed here, so a future path option is never exposed by
+# accident. Each is checked with the domdiv function that later parses it.
+FREE_TEXT = {
+    "papersize": config_options.parse_papersize,
+    "size": lambda v: config_options.parse_cardsize(v, False),
+    "minmargin": config_options.parse_dimensions,
+}
+# Caps on options whose cost grows with their value, to stay within the lambda's time limit.
+LIMITS = {"include_blanks": NumberRange(0, 100)}
 
 _official, _fan = db.get_expansions()
 _types = db.get_types()
@@ -48,6 +55,17 @@ LIST_CHOICES = {
 
 def _flag(action):
     return max(action.option_strings, key=len)
+
+
+def _parses_with(parse):
+    def check(form, field):
+        if field.data:
+            try:
+                parse(field.data)
+            except ValueError as e:
+                raise ValidationError(str(e))
+
+    return check
 
 
 def _field(action):
@@ -75,7 +93,10 @@ def _field(action):
         return None
     if action.type is int:
         return wtf_fields.IntegerField(
-            default=action.default, validators=[Optional()], **kw
+            default=action.default,
+            validators=[Optional()]
+            + ([LIMITS[action.dest]] if action.dest in LIMITS else []),
+            **kw,
         )
     if action.type is float:
         return wtf_fields.FloatField(
@@ -83,7 +104,9 @@ def _field(action):
         )
     if action.dest in FREE_TEXT:
         return wtf_fields.StringField(
-            default=action.default, validators=[Regexp(r"^[\w.]*$")], **kw
+            default=action.default,
+            validators=[_parses_with(FREE_TEXT[action.dest])],
+            **kw,
         )
     return None
 
@@ -141,7 +164,11 @@ class AdvancedDomDivForm(FlaskForm):
             options.num_pages = num_pages
         buf = io.BytesIO()
         options.outfile = buf
-        domdiv.main.generate(options)
+        try:
+            domdiv.main.generate(options)
+        except AssertionError as e:
+            # domdiv asserts on e.g. "No cards after filtering"
+            raise ValueError(str(e)) from e
         buf.seek(0)
         return buf
 
@@ -186,6 +213,20 @@ if __name__ == "__main__":
         assert form.generate(num_pages=1).getvalue().startswith(b"%PDF")
     with app.test_request_context("/", method="POST", data={}):
         assert AdvancedDomDivForm().argv() == []
-    with app.test_request_context("/", method="POST", data={"size": "-c /x"}):
-        assert not AdvancedDomDivForm().validate()
+    for bad in [
+        {"size": "-c /x"},
+        {"papersize": "gibberish"},
+        {"minmargin": "1"},
+        {"include_blanks": "1000"},
+    ]:
+        with app.test_request_context("/", method="POST", data=bad):
+            assert not AdvancedDomDivForm().validate(), bad
+    with app.test_request_context("/", method="POST", data={"papersize": "2x2"}):
+        form = AdvancedDomDivForm()
+        assert form.validate()
+        try:
+            form.generate(num_pages=1)
+            raise AssertionError("expected a 'does not fit' error")
+        except ValueError as e:
+            assert "don't fit" in str(e), e
     print("ok")

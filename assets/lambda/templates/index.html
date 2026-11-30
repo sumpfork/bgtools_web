@@ -136,8 +136,16 @@
                     processData: false,
                     success: function (data) {
                         spinner.stop();
+                        if (data['error']) {
+                            $('#preview').empty().append($('<div class="alert alert-danger">').text(data['error']));
+                            return;
+                        }
                         var src = '"data:application/pdf;base64,' + data['preview_pdf'] + '"';
                         $('#preview').html('<embed src=' + src + '></embed>')
+                    },
+                    error: function () {
+                        spinner.stop();
+                        $('#preview').empty().append($('<div class="alert alert-danger">').text('Preview failed, please check your options.'));
                     }
                 });
             };

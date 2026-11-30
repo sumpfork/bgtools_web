@@ -235,7 +235,8 @@ def preview(tag):
         r = jsonify({"preview_pdf": buf})
         logger.info(f"reponse: {r}")
         return r
-    return jsonify({"error": "Invalid Form Entries"})
+    errors = "; ".join(f"{k}: {', '.join(map(str, v))}" for k, v in form.errors.items())
+    return jsonify({"error": f"Invalid Form Entries ({errors})"})
 
 
 if __name__ == "__main__":
