@@ -59,11 +59,11 @@ def _flag(action):
 
 def _parses_with(parse):
     def check(form, field):
-        if field.data:
+        if field.data not in (None, ""):
             try:
                 parse(field.data)
-            except ValueError as e:
-                raise ValidationError(str(e))
+            except (ValueError, argparse.ArgumentTypeError) as e:
+                raise ValidationError(str(e) or f"Invalid value {field.data}")
 
     return check
 
@@ -98,9 +98,12 @@ def _field(action):
             + ([LIMITS[action.dest]] if action.dest in LIMITS else []),
             **kw,
         )
-    if action.type is float:
+    if action.type in (float, config_options.finite_float, config_options.tab_width):
+        # check with domdiv's own type so e.g. nan/inf get an inline error
         return wtf_fields.FloatField(
-            default=action.default, validators=[Optional()], **kw
+            default=action.default,
+            validators=[Optional(), _parses_with(lambda v: action.type(str(v)))],
+            **kw,
         )
     if action.dest in FREE_TEXT:
         return wtf_fields.StringField(
@@ -218,6 +221,9 @@ if __name__ == "__main__":
         {"papersize": "gibberish"},
         {"minmargin": "1"},
         {"include_blanks": "1000"},
+        {"linewidth": "nan"},
+        {"front_offset": "-inf"},
+        {"tabwidth": "0.1"},
     ]:
         with app.test_request_context("/", method="POST", data=bad):
             assert not AdvancedDomDivForm().validate(), bad
