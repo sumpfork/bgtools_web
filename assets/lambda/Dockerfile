@@ -1,6 +1,6 @@
 FROM public.ecr.aws/lambda/python:3.13-arm64
 
-COPY --from=ghcr.io/astral-sh/uv:0.8.17 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /uvx /bin/
 
 RUN dnf update -y && dnf install -y git libicu-devel gcc gcc-c++
 
