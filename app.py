@@ -253,7 +253,7 @@ class BGToolsStack(aws_cdk.Stack):
         invalidation_trigger = aws_cdk.triggers.TriggerFunction(
             self,
             "InvalidationTrigger",
-            runtime=lambda_.Runtime.PYTHON_3_11,
+            runtime=lambda_.Runtime.PYTHON_3_13,
             handler="index.invalidate_cloudfront_distribution",
             code=lambda_.InlineCode(invalidation_code),
             environment={"DISTRIBUTION_ID": cloudfront_distribution.distribution_id},
