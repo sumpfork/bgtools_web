@@ -6,7 +6,7 @@ dependencies = [
     "apig-wsgi",
     "bootstrap-flask",
     "chitboxes",
-    "domdiv",
+    "domdiv>=4.9.5",
     "flask-wtf",
     "loguru",
     "tuckboxes",

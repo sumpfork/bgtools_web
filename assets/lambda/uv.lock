@@ -31,7 +31,7 @@ requires-dist = [
     { name = "apig-wsgi" },
     { name = "bootstrap-flask" },
     { name = "chitboxes" },
-    { name = "domdiv" },
+    { name = "domdiv", specifier = ">=4.9.5" },
     { name = "flask-uploads", git = "https://github.com/maxcountryman/flask-uploads.git?rev=f66d7dc93e684fa0a3a4350a38e41ae00483a796" },
     { name = "flask-wtf" },
     { name = "loguru" },
@@ -218,7 +218,7 @@ wheels = [
 
 [[package]]
 name = "domdiv"
-version = "4.9.4"
+version = "4.9.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "configargparse" },
@@ -226,9 +226,9 @@ dependencies = [
     { name = "pillow" },
     { name = "reportlab" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/16/a8af32c782da888711b40a2c1c28aed0f9e102b1b3a65b59eb24b38b892d/domdiv-4.9.4.tar.gz", hash = "sha256:eec6a1d41403d07bb488d78190120ce865d1ec7fac045d4a630028a8e8f765c0", size = 26114972, upload-time = "2026-11-22T22:37:11.152Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/ce/ec44cb17b11ff4613e971648fe22471ef827def927f09360aec7842c447e/domdiv-4.9.5.tar.gz", hash = "sha256:e542fd10a3618c15634c977f967dfa6660583b9ebf3fad8aabcd429ea32cbbbd", size = 26078914, upload-time = "2026-12-24T20:40:25.774Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7d/3a/3547c50aa969b48c8fcc469bd9a5353122bf7628935659f218543cd92a70/domdiv-4.9.4-py3-none-any.whl", hash = "sha256:8b7a9431d54ae196367884aeb2f4eec00ce5af430d9d7e34fc92d9d2c4157a8a", size = 25195866, upload-time = "2026-11-22T22:37:08.636Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/9c/991085e18f2f9604f6a15bf8666000f1bb65d52de2d17d791d85eac6ae99/domdiv-4.9.5-py3-none-any.whl", hash = "sha256:581386a5ab46585b826293081c19fe1911b5cfbe920ace7c6f2af0592cdfcd49", size = 25196568, upload-time = "2026-12-24T20:40:22.762Z" },
 ]
 
 [[package]]
