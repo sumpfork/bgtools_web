@@ -17,6 +17,7 @@ from domdiv_form import DomDivForm
 from flask import (
     Flask,
     abort,
+    flash,
     jsonify,
     redirect,
     render_template,
@@ -27,6 +28,7 @@ from flask import (
 from flask_bootstrap import Bootstrap5
 from flask_uploads import IMAGES
 from loguru import logger
+from PIL import Image
 from tuckbox_form import TuckboxForm
 
 PAGES = {
@@ -44,6 +46,12 @@ flask_app.config["SECRET_KEY"] = secret_key
 flask_app.config["UPLOADS_DEFAULT_DEST"] = "/tmp"
 flask_app.config["UPLOADED_FILES_ALLOW"] = IMAGES
 flask_app.config["WTF_CSRF_ENABLED"] = False
+# Caps the non-file fields of multipart forms
+flask_app.config["MAX_FORM_MEMORY_SIZE"] = 100_000
+
+IMAGE_FORMATS = ["PNG", "JPEG", "GIF", "BMP", "WEBP"]
+# Small files can decompress to images that exhaust the lambda's memory and time
+MAX_IMAGE_PIXELS = 25_000_000
 
 logger.remove()
 logger.add(sys.stderr, level=os.environ.get("LOG_LEVEL", "INFO"))
@@ -95,16 +103,43 @@ def upload_pdf_to_s3(buf, file_type):
     return download_url
 
 
+def image_error(upload):
+    try:
+        # Only reads the header, the pixels are decoded later
+        width, height = Image.open(upload.stream, formats=IMAGE_FORMATS).size
+    except Image.DecompressionBombError:
+        width = height = MAX_IMAGE_PIXELS
+    except (OSError, SyntaxError, ValueError):
+        return f"Unsupported image, please use one of {', '.join(IMAGE_FORMATS)}"
+    upload.stream.seek(0)
+    if width * height > MAX_IMAGE_PIXELS:
+        return (
+            f"Image is too large, the limit is {MAX_IMAGE_PIXELS // 10**6} megapixels"
+        )
+
+
+@flask_app.before_request
+def check_request():
+    if request.mimetype != "multipart/form-data":
+        request.max_content_length = flask_app.config["MAX_FORM_MEMORY_SIZE"]
+        if (request.content_length or 0) > request.max_content_length:
+            abort(413)
+    for upload in request.files.values():
+        if upload and (error := image_error(upload)):
+            if request.endpoint == "preview":
+                return jsonify({"error": error})
+            flash(error, "danger")
+            return redirect(request.path)
+
+
 @flask_app.route("/", methods=["GET", "POST"])
 def dominion_dividers():
-    logger.info(f"root call, request is {request}, form is {request.form}")
-    # logger.info(f"session: {session} {session.get('csrf_token')}")
-    logger.info(f"env is: {os.environ}")
+    logger.info(f"root call, request is {request}")
     form = DomDivForm(font_dir=os.environ.get("FONT_DIR"))
     logger.info(f"{form} - validate: {form.validate_on_submit()}")
     logger.info(f"submitted: {form.is_submitted()}")
     logger.info(f"validates: {form.validate()}")
-    logger.info(f"errors: {form.errors}")
+    logger.info(f"fields with errors: {list(form.errors)}")
 
     logger.info(f"domdiv version: {domdiv.__version__}")
     logger.info(f"expansion choices: {domdiv.db.get_expansions()}")
@@ -137,7 +172,7 @@ def dominion_dividers():
 def tuckboxes():
     form = TuckboxForm()
     logger.info(f"in tuckboxes, form validates: {form.validate_on_submit()}")
-    logger.info(f"errors: {form.errors}")
+    logger.info(f"fields with errors: {list(form.errors)}")
 
     logger.info(f"file: {form.front_image} {type(form.front_image)}")
     logger.info(f"file data: {form.front_image.data} {type(form.front_image.data)}")
@@ -165,7 +200,7 @@ def tuckboxes():
 def chitboxes():
     form = ChitboxForm()
     logger.info(f"in chitboxes, form validates: {form.validate_on_submit()}")
-    logger.info(f"errors: {form.errors}")
+    logger.info(f"fields with errors: {list(form.errors)}")
     if form.validate_on_submit():
         logger.info(f"chitbox files: {request.files}")
         buf = form.generate(files=request.files)
@@ -186,7 +221,7 @@ def chitboxes():
 
 @flask_app.route("/preview/<string:tag>/", methods=["POST"])
 def preview(tag):
-    logger.info(f"preview call for {tag}, request is {request}, form is {request.form}")
+    logger.info(f"preview call for {tag}, request is {request}")
     if tag == "dominion_dividers":
         form = DomDivForm(request.form, font_dir=os.environ.get("FONT_DIR"))
     elif tag == "chitboxes":
@@ -197,7 +232,7 @@ def preview(tag):
         abort(404)
     logger.info(f"submitted: {form.is_submitted()}")
     logger.info(f"validates: {form.validate()}")
-    logger.info(f"errors: {form.errors}")
+    logger.info(f"fields with errors: {list(form.errors)}")
     if form.validate():
         buf = form.generate(num_pages=1, files=request.files)
         buf = base64.b64encode(buf.getvalue()).decode("ascii")
