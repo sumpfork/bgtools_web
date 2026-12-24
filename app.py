@@ -28,6 +28,9 @@ from aws_cdk import (
     aws_lambda as lambda_,
 )
 from aws_cdk import (
+    aws_logs as logs,
+)
+from aws_cdk import (
     aws_s3 as s3,
 )
 from aws_cdk import (
@@ -202,8 +205,18 @@ class BGToolsStack(aws_cdk.Stack):
             timeout=aws_cdk.Duration.seconds(60),
             architecture=lambda_.Architecture.ARM_64,
             memory_size=self.config.get("LAMBDA_MEMORY_SIZE", 4096),
+            # Bounds the lambda bill if the site is flooded with requests
+            reserved_concurrent_executions=self.config.get(
+                "LAMBDA_MAX_CONCURRENCY", 10
+            ),
+            log_group=logs.LogGroup(
+                self,
+                "FlaskAppLogs",
+                retention=logs.RetentionDays.ONE_MONTH,
+                removal_policy=aws_cdk.RemovalPolicy.DESTROY,
+            ),
         )
-        static_website_bucket.grant_write(flask_app)
+        static_website_bucket.grant_put(flask_app, f"{S3_GENERATED_PREFIX}*")
         monitoring_facade.monitor_lambda_function(lambda_function=flask_app)
 
         api = apig.LambdaRestApi(
