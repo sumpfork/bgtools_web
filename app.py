@@ -22,6 +22,9 @@ from aws_cdk import (
     aws_cloudfront_origins as cloudfront_origins,
 )
 from aws_cdk import (
+    aws_cloudwatch as cloudwatch,
+)
+from aws_cdk import (
     aws_iam,
 )
 from aws_cdk import (
@@ -35,6 +38,9 @@ from aws_cdk import (
 )
 from aws_cdk import (
     aws_s3_deployment as s3_deployment,
+)
+from aws_cdk import (
+    aws_sns as sns,
 )
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -87,9 +93,21 @@ class BGToolsStack(aws_cdk.Stack):
         aws_cdk.Tags.of(self).add("id", id_)
         aws_cdk.Tags.of(self).add("stackname", self.stackname)
 
+        alarm_topic = sns.Topic.from_topic_arn(
+            self,
+            "AlarmTopic",
+            self.format_arn(service="sns", resource="Default_CloudWatch_Alarms_Topic"),
+        )
         monitoring_facade = cdk_monitoring_constructs.MonitoringFacade(
             self,
             "BGToolsMonitoringFacade",
+            alarm_factory_defaults=cdk_monitoring_constructs.AlarmFactoryDefaults(
+                actions_enabled=True,
+                alarm_name_prefix=self.stackname,
+                action=cdk_monitoring_constructs.SnsAlarmActionStrategy(
+                    on_alarm_topic=alarm_topic, on_ok_topic=alarm_topic
+                ),
+            ),
             dashboard_factory=cdk_monitoring_constructs.DefaultDashboardFactory(
                 self,
                 "DashboardFactory",
@@ -183,6 +201,10 @@ class BGToolsStack(aws_cdk.Stack):
         )
 
         ca_token = self.config.get("CA_TOKEN")
+        is_prod = self.stage == "prod"
+        max_concurrency = self.config.get(
+            "LAMBDA_MAX_CONCURRENCY", 50 if is_prod else 20
+        )
 
         flask_app = lambda_.DockerImageFunction(
             self,
@@ -206,9 +228,7 @@ class BGToolsStack(aws_cdk.Stack):
             architecture=lambda_.Architecture.ARM_64,
             memory_size=self.config.get("LAMBDA_MEMORY_SIZE", 4096),
             # Bounds the lambda bill if the site is flooded with requests
-            reserved_concurrent_executions=self.config.get(
-                "LAMBDA_MAX_CONCURRENCY", 10
-            ),
+            reserved_concurrent_executions=max_concurrency,
             log_group=logs.LogGroup(
                 self,
                 "FlaskAppLogs",
@@ -217,7 +237,20 @@ class BGToolsStack(aws_cdk.Stack):
             ),
         )
         static_website_bucket.grant_put(flask_app, f"{S3_GENERATED_PREFIX}*")
-        monitoring_facade.monitor_lambda_function(lambda_function=flask_app)
+        # Flask turns exceptions into 500 responses, so lambda errors stay at zero
+        # and failures are alarmed on at the API gateway instead
+        monitoring_facade.monitor_lambda_function(
+            lambda_function=flask_app,
+            add_concurrent_executions_count_alarm={
+                "Warning": cdk_monitoring_constructs.RunningTaskCountThreshold(
+                    max_running_tasks=int(max_concurrency * 0.8),
+                    period=aws_cdk.Duration.minutes(5),
+                    evaluation_periods=1,
+                    datapoints_to_alarm=1,
+                    treat_missing_data_override=cloudwatch.TreatMissingData.NOT_BREACHING,
+                )
+            },
+        )
 
         api = apig.LambdaRestApi(
             self,
@@ -234,7 +267,31 @@ class BGToolsStack(aws_cdk.Stack):
                 "stage_name": self.stage,
             },
         )
-        monitoring_facade.monitor_api_gateway(api=api)
+        monitoring_facade.monitor_api_gateway(
+            api=api,
+            api_stage=self.stage,
+            add5_xx_fault_count_alarm={
+                "Critical": cdk_monitoring_constructs.ErrorCountThreshold(
+                    max_error_count=4,
+                    period=aws_cdk.Duration.minutes(15),
+                    evaluation_periods=1,
+                    datapoints_to_alarm=1,
+                )
+            },
+            # Bots alone keep prod busy, so hours without any request mean that it
+            # is unreachable. Staging can be legitimately idle.
+            add_low_tps_alarm={
+                "Critical": cdk_monitoring_constructs.LowTpsThreshold(
+                    min_tps=0.5 / 3600,
+                    period=aws_cdk.Duration.hours(1),
+                    evaluation_periods=3,
+                    datapoints_to_alarm=3,
+                    treat_missing_data_override=cloudwatch.TreatMissingData.BREACHING,
+                )
+            }
+            if is_prod
+            else None,
+        )
 
         cloudfront_distribution = cloudfront.Distribution(
             self,
