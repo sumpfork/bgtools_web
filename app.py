@@ -201,9 +201,10 @@ class BGToolsStack(aws_cdk.Stack):
         )
 
         ca_token = self.config.get("CA_TOKEN")
-        max_concurrency = self.config.get("LAMBDA_MAX_CONCURRENCY", 50)
-        # Staging has too little traffic for alarms to mean anything
-        alarms_enabled = self.stage == "prod"
+        is_prod = self.stage == "prod"
+        max_concurrency = self.config.get(
+            "LAMBDA_MAX_CONCURRENCY", 50 if is_prod else 20
+        )
 
         flask_app = lambda_.DockerImageFunction(
             self,
@@ -248,9 +249,7 @@ class BGToolsStack(aws_cdk.Stack):
                     datapoints_to_alarm=1,
                     treat_missing_data_override=cloudwatch.TreatMissingData.NOT_BREACHING,
                 )
-            }
-            if alarms_enabled
-            else None,
+            },
         )
 
         api = apig.LambdaRestApi(
@@ -278,11 +277,9 @@ class BGToolsStack(aws_cdk.Stack):
                     evaluation_periods=1,
                     datapoints_to_alarm=1,
                 )
-            }
-            if alarms_enabled
-            else None,
-            # Bots alone keep the site busy, so hours without any request mean
-            # that it is unreachable
+            },
+            # Bots alone keep prod busy, so hours without any request mean that it
+            # is unreachable. Staging can be legitimately idle.
             add_low_tps_alarm={
                 "Critical": cdk_monitoring_constructs.LowTpsThreshold(
                     min_tps=0.5 / 3600,
@@ -292,7 +289,7 @@ class BGToolsStack(aws_cdk.Stack):
                     treat_missing_data_override=cloudwatch.TreatMissingData.BREACHING,
                 )
             }
-            if alarms_enabled
+            if is_prod
             else None,
         )
 
