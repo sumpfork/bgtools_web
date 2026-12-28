@@ -40,6 +40,9 @@ from aws_cdk import (
     aws_s3_deployment as s3_deployment,
 )
 from aws_cdk import (
+    aws_secretsmanager as secretsmanager,
+)
+from aws_cdk import (
     aws_sns as sns,
 )
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -77,9 +80,6 @@ class BGToolsStack(aws_cdk.Stack):
         # protect production stacks from accidental deletion
         kwargs["termination_protection"] = self.config.get("TERMINATION_PROTECTION")
 
-        assert "SECRET_KEY" in self.config, (
-            "Need random SECRET_KEY specified in config.json"
-        )
         assert "CERTIFICATE_ARN" in self.config, (
             "Need CERTIFICATE_ARN specified in config.json"
         )
@@ -132,10 +132,15 @@ class BGToolsStack(aws_cdk.Stack):
             )
 
         # ask for release notes rendered (and sanitized) as HTML by github
+        headers = {"Accept": "application/vnd.github.html+json"}
+        # Anonymous requests from shared CI runners are often rate limited
+        if token := os.environ.get("GH_TOKEN"):
+            headers["Authorization"] = f"Bearer {token}"
         r = requests.get(
             "https://api.github.com/repos/sumpfork/dominiontabs/releases",
-            headers={"Accept": "application/vnd.github.html+json"},
+            headers=headers,
         )
+        r.raise_for_status()
         changelog = r.json()
         changelog = [
             {
@@ -206,6 +211,15 @@ class BGToolsStack(aws_cdk.Stack):
             "LAMBDA_MAX_CONCURRENCY", 50 if is_prod else 20
         )
 
+        secret_key = secretsmanager.Secret(
+            self,
+            "FlaskSecretKey",
+            description=f"Signs the session cookies of {self.domain}",
+            generate_secret_string=secretsmanager.SecretStringGenerator(
+                password_length=64, exclude_punctuation=True
+            ),
+        )
+
         flask_app = lambda_.DockerImageFunction(
             self,
             "DominionDividersDockerFlaskApp",
@@ -216,7 +230,8 @@ class BGToolsStack(aws_cdk.Stack):
             ),
             environment={
                 "STATIC_WEB_URL": f"https://{cf_static_dist.domain_name}",
-                "FLASK_SECRET_KEY": self.config["SECRET_KEY"],
+                # Only a reference in the template, CloudFormation fills in the value
+                "FLASK_SECRET_KEY": secret_key.secret_value.unsafe_unwrap(),
                 "GA_CONFIG": self.config.get("GA_CONFIG", ""),
                 "LOG_LEVEL": self.config.get("LOG_LEVEL", "INFO"),
                 "FONT_DIR": self.config.get("FONT_DIR", ""),

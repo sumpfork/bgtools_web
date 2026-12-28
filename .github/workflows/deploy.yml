@@ -1,0 +1,48 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Stage to deploy (prod only from main)
+        type: choice
+        options: [dev, prod]
+        default: dev
+
+permissions:
+  contents: read
+  id-token: write # to assume the AWS role
+
+concurrency: deploy-${{ inputs.stage }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm # the lambda image is arm64
+    timeout-minutes: 45
+    environment: ${{ inputs.stage }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0 # deploy.sh checks that HEAD is on origin/main
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        python-version: "3.13"
+        enable-cache: false
+    - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+      with:
+        role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+        aws-region: us-west-2
+    - name: Fetch config and fonts
+      env:
+        BUCKET: ${{ vars.DEPLOY_FILES_BUCKET }}
+        STAGE: ${{ inputs.stage }}
+      run: |
+        aws s3 cp --only-show-errors "s3://$BUCKET/${STAGE}_config.yaml" .
+        aws s3 cp --only-show-errors --recursive "s3://$BUCKET/local_fonts" local_fonts
+    - name: Deploy
+      env:
+        STAGE: ${{ inputs.stage }}
+        # Prod deploys are also recorded in dominiontabs, which the default token can't write to
+        GH_TOKEN: ${{ secrets.DEPLOYMENTS_TOKEN || github.token }}
+      # There is no terminal to approve IAM changes on
+      run: uv run --frozen ./deploy.sh "$STAGE" --require-approval never

@@ -8,11 +8,12 @@ if [ -z "$1" ]
     exit 1
 fi
 stage="$1"
+shift  # the rest goes to cdk deploy
 
-# assume config is via region/profile set
-if [ -z "$AWS_REGION" ] || [ -z "$AWS_PROFILE" ];
+# assume config is via region/profile set, or credentials in the environment on GitHub Actions
+if [ -z "$AWS_REGION" ] || [ -z "$AWS_PROFILE$AWS_ACCESS_KEY_ID" ];
   then
-    echo "Need both AWS_PROFILE and AWS_REGION set"
+    echo "Need AWS_REGION and either AWS_PROFILE or AWS_ACCESS_KEY_ID set"
     exit 1
 fi
 
@@ -34,10 +35,11 @@ if [ "$stage" = "prod" ]; then
 
   # Record the deployed domdiv release in dominiontabs too (fails early if the pinned version has no tag)
   domdiv_dep_id=$(create_deployment dominiontabs "v$domdiv_version" web "bgtools_web ${sha:0:7}")
-  dep_id=$(create_deployment bgtools_web "$sha" prod "domdiv $domdiv_version")
+  # On GitHub Actions the workflow's environment already records this repo's deployment
+  [ -n "$GITHUB_ACTIONS" ] || dep_id=$(create_deployment bgtools_web "$sha" prod "domdiv $domdiv_version")
 
   mark() {  # mark <state>
-    gh api "repos/sumpfork/bgtools_web/deployments/$dep_id/statuses" -f state="$1" >/dev/null
+    [ -z "$dep_id" ] || gh api "repos/sumpfork/bgtools_web/deployments/$dep_id/statuses" -f state="$1" >/dev/null
     gh api "repos/sumpfork/dominiontabs/deployments/$domdiv_dep_id/statuses" -f state="$1" >/dev/null
   }
   trap 'mark failure' ERR
@@ -45,6 +47,6 @@ fi
 
 cp "${stage}_config.yaml" config.yaml
 
-npx --yes "aws-cdk@^2.1032.0" deploy
+npx --yes "aws-cdk@^2.1032.0" deploy "$@"
 
 mark success
