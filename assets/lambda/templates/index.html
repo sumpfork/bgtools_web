@@ -135,6 +135,7 @@
                 }
             });
 
+            var previewUrl = '';
             previewUpdate = function () {
                 if (!$("#preview").is(":visible")) {
                     return;
@@ -154,8 +155,11 @@
                             $('#preview').empty().append($('<div class="alert alert-danger">').text(data['error']));
                             return;
                         }
-                        var src = '"data:application/pdf;base64,' + data['preview_pdf'] + '"';
-                        $('#preview').html('<embed src=' + src + '></embed>')
+                        // Chrome doesn't load data: URLs over 2MB, so use a blob
+                        var bytes = Uint8Array.from(atob(data['preview_pdf']), c => c.charCodeAt(0));
+                        URL.revokeObjectURL(previewUrl);
+                        previewUrl = URL.createObjectURL(new Blob([bytes], {type: 'application/pdf'}));
+                        $('#preview').empty().append($('<embed type="application/pdf">').attr('src', previewUrl));
                     },
                     error: function (xhr) {
                         spinner.stop();
