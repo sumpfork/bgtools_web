@@ -16,6 +16,10 @@ updates:
     directory: /assets/lambda
     schedule:
       interval: monthly
+    ignore:
+      # Python version upgrades are done by hand, together with requires-python
+      - dependency-name: lambda/python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker:
         patterns: ["*"]
@@ -32,6 +36,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      # Package mirrors can lag behind PyPI, and hooks need the exact version
+      default-days: 14
     groups:
       hooks:
         patterns: ["*"]
