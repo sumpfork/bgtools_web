@@ -106,18 +106,68 @@ def upload_pdf_to_s3(buf, file_type):
 
 
 def image_error(upload):
+    too_large = (
+        f"Image is too large, the limit is {MAX_IMAGE_PIXELS // 10**6} megapixels"
+    )
     try:
-        # Only reads the header, the pixels are decoded later
-        width, height = Image.open(upload.stream, formats=IMAGE_FORMATS).size
+        # Only reads the header, so oversized images are never decoded
+        image = Image.open(upload.stream, formats=IMAGE_FORMATS)
+        if image.width * image.height > MAX_IMAGE_PIXELS:
+            return too_large
+        image.load()
     except Image.DecompressionBombError:
-        width = height = MAX_IMAGE_PIXELS
+        return too_large
     except (OSError, SyntaxError, ValueError):
-        return f"Unsupported image, please use one of {', '.join(IMAGE_FORMATS)}"
+        return f"Unsupported or damaged image, please use one of {', '.join(IMAGE_FORMATS)}"
     upload.stream.seek(0)
-    if width * height > MAX_IMAGE_PIXELS:
-        return (
-            f"Image is too large, the limit is {MAX_IMAGE_PIXELS // 10**6} megapixels"
-        )
+
+
+def shrink_image(upload):
+    """Downscale an image so that the preview PDF fits into a lambda response (6MB)"""
+    image = Image.open(upload.stream, formats=IMAGE_FORMATS)
+    image = image.convert("RGBA" if image.has_transparency_data else "RGB")
+    image.thumbnail((500, 500))
+    buf = io.BytesIO()
+    image.save(buf, "PNG")
+    buf.seek(0)
+    return buf
+
+
+def form_error(form):
+    return "; ".join(
+        f"{form[name].label.text}: {', '.join(map(str, errors))}"
+        for name, errors in form.errors.items()
+    )
+
+
+def submit(form, file_type):
+    """Redirect to the generated PDF, or flash why there is none and return None"""
+    if not form.is_submitted():
+        return None
+    if not form.validate():
+        logger.info(f"fields with errors: {list(form.errors)}")
+        flash(form_error(form), "danger")
+        return None
+    try:
+        buf = form.generate(files=request.files)
+    except ValueError as e:
+        logger.info(f"could not generate {file_type}: {e}")
+        flash(str(e), "danger")
+        return None
+    download_url = upload_pdf_to_s3(buf, file_type)
+    logger.info(f"redirecting to: {download_url}")
+    return redirect(download_url)
+
+
+@flask_app.errorhandler(500)
+def internal_error(_):
+    return (
+        "Sorry, something went wrong while generating your file. Please go back and "
+        "try different options, or report the problem at "
+        "https://github.com/sumpfork/bgtools_web/issues",
+        500,
+        {"Content-Type": "text/plain; charset=utf-8"},
+    )
 
 
 @flask_app.before_request
@@ -126,6 +176,14 @@ def check_request():
         request.max_content_length = flask_app.config["MAX_FORM_MEMORY_SIZE"]
         if (request.content_length or 0) > request.max_content_length:
             abort(413)
+    # Missing fields fall back to their defaults, so without this any POST from a bot
+    # would generate a full PDF. Browsers always send the text fields.
+    if (
+        request.method == "POST"
+        and request.endpoint
+        and not {"tabwidth", "width"} & request.form.keys()
+    ):
+        abort(400, "No generator options submitted")
     for upload in request.files.values():
         if upload and (error := image_error(upload)):
             if request.endpoint == "preview":
@@ -138,19 +196,10 @@ def check_request():
 def dominion_dividers():
     logger.info(f"root call, request is {request}")
     form = DomDivForm(font_dir=os.environ.get("FONT_DIR"))
-    logger.info(f"{form} - validate: {form.validate_on_submit()}")
-    logger.info(f"submitted: {form.is_submitted()}")
-    logger.info(f"validates: {form.validate()}")
-    logger.info(f"fields with errors: {list(form.errors)}")
-
     logger.info(f"domdiv version: {domdiv.__version__}")
     logger.info(f"expansion choices: {domdiv.db.get_expansions()}")
-    if form.validate_on_submit():
-        buf = form.generate()
-        download_url = upload_pdf_to_s3(buf, "dominion_dividers")
-
-        logger.info(f"redirecting to: {download_url}")
-        return redirect(download_url)
+    if response := submit(form, "dominion_dividers"):
+        return response
 
     # setting the default doesn't seem to work, so override here
     form.expansions.data = ["dominion2ndEdition"]
@@ -173,15 +222,8 @@ def dominion_dividers():
 @flask_app.route("/advanced/", methods=["GET", "POST"])
 def dominion_dividers_advanced():
     form = AdvancedDomDivForm(font_dir=os.environ.get("FONT_DIR"))
-    if form.validate_on_submit():
-        try:
-            buf = form.generate()
-        except ValueError as e:
-            flash(str(e), "danger")
-        else:
-            download_url = upload_pdf_to_s3(buf, "dominion_dividers")
-            logger.info(f"redirecting to: {download_url}")
-            return redirect(download_url)
+    if response := submit(form, "dominion_dividers"):
+        return response
     return render_template(
         "index.html",
         pages=PAGES,
@@ -196,20 +238,8 @@ def dominion_dividers_advanced():
 @flask_app.route("/tuckboxes/", methods=["GET", "POST"])
 def tuckboxes():
     form = TuckboxForm()
-    logger.info(f"in tuckboxes, form validates: {form.validate_on_submit()}")
-    logger.info(f"fields with errors: {list(form.errors)}")
-
-    logger.info(f"file: {form.front_image} {type(form.front_image)}")
-    logger.info(f"file data: {form.front_image.data} {type(form.front_image.data)}")
-    if form.front_image.data:
-        logger.info(f"file data: {form.front_image.data.filename}")
-    if form.validate_on_submit():
-        logger.info(f"tuckbox files: {request.files}")
-        buf = form.generate(files=request.files)
-        download_url = upload_pdf_to_s3(buf, "tuckbox")
-
-        logger.info(f"redirecting to: {download_url}")
-        return redirect(download_url)
+    if response := submit(form, "tuckbox"):
+        return response
     r = render_template(
         "index.html",
         pages=PAGES,
@@ -224,15 +254,8 @@ def tuckboxes():
 @flask_app.route("/chitboxes/", methods=["GET", "POST"])
 def chitboxes():
     form = ChitboxForm()
-    logger.info(f"in chitboxes, form validates: {form.validate_on_submit()}")
-    logger.info(f"fields with errors: {list(form.errors)}")
-    if form.validate_on_submit():
-        logger.info(f"chitbox files: {request.files}")
-        buf = form.generate(files=request.files)
-        download_url = upload_pdf_to_s3(buf, "chitbox")
-
-        logger.info(f"redirecting to: {download_url}")
-        return redirect(download_url)
+    if response := submit(form, "chitbox"):
+        return response
     r = render_template(
         "index.html",
         pages=PAGES,
@@ -257,20 +280,16 @@ def preview(tag):
         form = TuckboxForm(request.form)
     else:
         abort(404)
-    logger.info(f"submitted: {form.is_submitted()}")
-    logger.info(f"validates: {form.validate()}")
-    logger.info(f"fields with errors: {list(form.errors)}")
-    if form.validate():
-        try:
-            buf = form.generate(num_pages=1, files=request.files)
-        except ValueError as e:
-            return jsonify({"error": str(e)})
-        buf = base64.b64encode(buf.getvalue()).decode("ascii")
-        r = jsonify({"preview_pdf": buf})
-        logger.info(f"reponse: {r}")
-        return r
-    errors = "; ".join(f"{k}: {', '.join(map(str, v))}" for k, v in form.errors.items())
-    return jsonify({"error": f"Invalid Form Entries ({errors})"})
+    if not form.validate():
+        logger.info(f"fields with errors: {list(form.errors)}")
+        return jsonify({"error": f"Invalid Form Entries ({form_error(form)})"})
+    files = {name: shrink_image(f) for name, f in request.files.items() if f}
+    try:
+        buf = form.generate(num_pages=1, files=files)
+    except ValueError as e:
+        logger.info(f"could not generate preview: {e}")
+        return jsonify({"error": str(e)})
+    return jsonify({"preview_pdf": base64.b64encode(buf.getvalue()).decode("ascii")})
 
 
 if __name__ == "__main__":

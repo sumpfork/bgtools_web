@@ -45,6 +45,6 @@ fi
 
 cp "${stage}_config.yaml" config.yaml
 
-npx "aws-cdk@^2.1032.0" deploy
+npx --yes "aws-cdk@^2.1032.0" deploy
 
 mark success

@@ -8,11 +8,12 @@ import argparse
 import contextlib
 import io
 
-import domdiv.main
 import wtforms.fields as wtf_fields
 from domdiv import config_options, db
+from domdiv_form import generate_pdf
 from flask_wtf import FlaskForm
 from loguru import logger
+from reportlab.lib.units import cm
 from wtforms.validators import NumberRange, Optional, ValidationError
 
 # Paths, debugging/CLI-only options, and options the server pins.
@@ -30,15 +31,47 @@ EXCLUDED = {
     "preview_resolution",
     "tab_artwork_resolution",
 }
+MAX_PAPER_CM = 150  # fits A0 and B0
+
+
+def _parse_papersize(value):
+    size = config_options.parse_papersize(value)
+    if max(size) > MAX_PAPER_CM * cm:
+        raise ValueError(f"Paper can be at most {MAX_PAPER_CM}cm wide and high")
+    return size
+
+
 # Untyped options only get a text box when listed here, so a future path option is never exposed by
 # accident. Each is checked with the domdiv function that later parses it.
 FREE_TEXT = {
-    "papersize": config_options.parse_papersize,
+    "papersize": _parse_papersize,
     "size": lambda v: config_options.parse_cardsize(v, False),
     "minmargin": config_options.parse_dimensions,
 }
-# Caps on options whose cost grows with their value, to stay within the lambda's time limit.
-LIMITS = {"include_blanks": NumberRange(0, 100)}
+# domdiv accepts any finite number, these are the values that make sense on paper. The cap on
+# include_blanks also keeps generation within the lambda's time limit.
+LIMITS = {
+    "include_blanks": NumberRange(0, 100),
+    "num_pages": NumberRange(-1, 1000),
+    "tab_number": NumberRange(1, 20),
+    "tabwidth": NumberRange(0.5, 30),
+    "tabheight": NumberRange(0, 30),
+    "head_height": NumberRange(0, 30),
+    "tail_height": NumberRange(0, 30),
+    "tab_artwork_opacity": NumberRange(0, 1),
+    "thickness": NumberRange(0.1, 20),
+    "notch_length": NumberRange(0, 10),
+    "notch_height": NumberRange(0, 10),
+    "linewidth": NumberRange(0, 10),
+    "cropmarkLength": NumberRange(0, 5),
+    "cropmarkSpacing": NumberRange(0, 5),
+    "vertical_gap": NumberRange(0, 10),
+    "horizontal_gap": NumberRange(0, 10),
+    "front_offset": NumberRange(-500, 500),
+    "front_offset_height": NumberRange(-500, 500),
+    "back_offset": NumberRange(-500, 500),
+    "back_offset_height": NumberRange(-500, 500),
+}
 
 _official, _fan = db.get_expansions()
 _types = db.get_types()
@@ -91,18 +124,22 @@ def _field(action):
         )
     if isinstance(action, argparse._AppendAction):
         return None
+    limits = [LIMITS[action.dest]] if action.dest in LIMITS else []
     if action.type is int:
         return wtf_fields.IntegerField(
             default=action.default,
-            validators=[Optional()]
-            + ([LIMITS[action.dest]] if action.dest in LIMITS else []),
+            validators=[Optional(), *limits],
             **kw,
         )
     if action.type in (float, config_options.finite_float, config_options.tab_width):
         # check with domdiv's own type so e.g. nan/inf get an inline error
         return wtf_fields.FloatField(
             default=action.default,
-            validators=[Optional(), _parses_with(lambda v: action.type(str(v)))],
+            validators=[
+                Optional(),
+                _parses_with(lambda v: action.type(str(v))),
+                *limits,
+            ],
             **kw,
         )
     if action.dest in FREE_TEXT:
@@ -165,15 +202,7 @@ class AdvancedDomDivForm(FlaskForm):
         options = self.options()
         if num_pages is not None:
             options.num_pages = num_pages
-        buf = io.BytesIO()
-        options.outfile = buf
-        try:
-            domdiv.main.generate(options)
-        except AssertionError as e:
-            # domdiv asserts on e.g. "No cards after filtering"
-            raise ValueError(str(e)) from e
-        buf.seek(0)
-        return buf
+        return generate_pdf(options)
 
 
 for _group in config_options.build_parser()._action_groups:
@@ -215,7 +244,10 @@ if __name__ == "__main__":
         assert options.tab_number == 1 and options.rotate == 90 and options.cropmarks
         assert form.generate(num_pages=1).getvalue().startswith(b"%PDF")
     with app.test_request_context("/", method="POST", data={}):
-        assert AdvancedDomDivForm().argv() == []
+        form = AdvancedDomDivForm()
+        assert form.argv() == []
+        assert form.validate(), form.errors
+    assert LIMITS.keys() <= AdvancedDomDivForm.actions.keys()
     for bad in [
         {"size": "-c /x"},
         {"papersize": "gibberish"},
@@ -224,6 +256,9 @@ if __name__ == "__main__":
         {"linewidth": "nan"},
         {"front_offset": "-inf"},
         {"tabwidth": "0.1"},
+        {"linewidth": "1000"},
+        {"tabheight": "-5"},
+        {"papersize": "1000x1000"},
     ]:
         with app.test_request_context("/", method="POST", data=bad):
             assert not AdvancedDomDivForm().validate(), bad
