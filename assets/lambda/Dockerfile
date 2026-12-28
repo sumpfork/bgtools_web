@@ -1,4 +1,4 @@
-FROM public.ecr.aws/lambda/python:3.13-arm64
+FROM public.ecr.aws/lambda/python:3.15-arm64
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /uvx /bin/
 
