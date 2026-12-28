@@ -1,0 +1,51 @@
+{% from 'bootstrap5/form.html' import render_field %}
+<div class="pb-2 mt-4 mb-2 border-bottom">
+    <h2>Dominion Divider Generator (Advanced)</h2>
+    <p class="text-muted mb-0">Every option of the
+        <a href="https://github.com/sumpfork/dominiontabs">command line script</a>, generated from its own option list.
+        Options left at their defaults are not passed to the script.</p>
+</div>
+<div class="row">
+    <div class="col">
+        <form method="POST" action="{{ form_target }}" id="id-tabgenoptions">
+            <div class="clearfix mb-2">
+                <h3 class="float-start">Generation Options</h3>
+                <button type="submit" class="btn btn-primary float-end">Generate</button>
+            </div>
+            <div class="accordion" id="accordion">
+                {% for title, description, names in form.groups %}
+                <div class="accordion-item">
+                    <h5 class="accordion-header" id="group{{ loop.index }}Header">
+                        <button class="accordion-button {{ 'collapsed' if not loop.first }}" type="button"
+                            data-bs-toggle="collapse" data-bs-target="#group{{ loop.index }}Body"
+                            aria-expanded="{{ 'true' if loop.first else 'false' }}"
+                            aria-controls="group{{ loop.index }}Body">{{ title }}</button>
+                    </h5>
+                    <div id="group{{ loop.index }}Body" class="accordion-collapse collapse {{ 'show' if loop.first }}"
+                        aria-labelledby="group{{ loop.index }}Header" data-bs-parent="#accordion">
+                        <div class="accordion-body">
+                            <p class="text-muted">{{ description }}</p>
+                            {% for name in names %}
+                            {{ render_field(form[name]) }}
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </form>
+    </div>
+    <div class="col">
+        <div class="card card-body bg-light right-pane">
+            <h4>Preview</h4>
+            <div id="previewContainer">
+                <div id="preview" width="512" height="900">Change an option to render a preview.</div>
+            </div>
+        </div>
+    </div>
+</div>
+<script type="text/javascript">
+    var get_form_data = function () {
+        return new FormData($('#id-tabgenoptions')[0]);
+    }
+</script>

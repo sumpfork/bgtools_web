@@ -25,7 +25,7 @@ if [ "$stage" = "prod" ]; then
   git merge-base --is-ancestor HEAD origin/main || { echo "HEAD is not on origin/main, refusing prod deploy"; exit 1; }
 
   sha=$(git rev-parse HEAD)
-  domdiv_version=$(sed -n 's/^domdiv==//p' assets/lambda/requirements.txt)
+  domdiv_version=$(sed -n '/^name = "domdiv"$/{n;s/^version = "\(.*\)"$/\1/p;}' assets/lambda/uv.lock)
 
   create_deployment() {  # create_deployment <repo> <ref> <environment> <description>
     printf '{"ref":"%s","environment":"%s","auto_merge":false,"required_contexts":[],"description":"%s"}' "$2" "$3" "$4" \
@@ -45,6 +45,6 @@ fi
 
 cp "${stage}_config.yaml" config.yaml
 
-npx "aws-cdk@^2.1032.0" deploy
+npx --yes "aws-cdk@^2.1032.0" deploy
 
 mark success

@@ -121,6 +121,20 @@
         });
 
         $(function () {
+            // Lambda rejects requests over 6MB, which is 4.5MB before base64 encoding.
+            // Registered before previewUpdate so that rejected files aren't sent.
+            var MAX_UPLOAD_BYTES = 4.4e6;
+            $('#id-tabgenoptions :file').attr('accept', 'image/*').change(function () {
+                $(this).next('.upload-error').remove();
+                var total = $('#id-tabgenoptions :file').get()
+                    .reduce((sum, input) => sum + (input.files[0] ? input.files[0].size : 0), 0);
+                if (total > MAX_UPLOAD_BYTES) {
+                    this.value = '';
+                    $(this).after($('<div class="upload-error text-danger" role="alert">')
+                        .text('Image not added: all images together must be under 4.4MB. Please use a smaller one.'));
+                }
+            });
+
             previewUpdate = function () {
                 if (!$("#preview").is(":visible")) {
                     return;
@@ -136,8 +150,20 @@
                     processData: false,
                     success: function (data) {
                         spinner.stop();
+                        if (data['error']) {
+                            $('#preview').empty().append($('<div class="alert alert-danger">').text(data['error']));
+                            return;
+                        }
                         var src = '"data:application/pdf;base64,' + data['preview_pdf'] + '"';
                         $('#preview').html('<embed src=' + src + '></embed>')
+                    },
+                    error: function (xhr) {
+                        spinner.stop();
+                        var message = {
+                            413: 'Your images are too large, please use smaller ones.',
+                            429: 'The site is busy, please try again in a moment.',
+                        }[xhr.status] || 'Preview failed, please try different options or try again later.';
+                        $('#preview').empty().append($('<div class="alert alert-danger">').text(message));
                     }
                 });
             };

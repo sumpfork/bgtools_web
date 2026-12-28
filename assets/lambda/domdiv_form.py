@@ -28,6 +28,23 @@ TAB_NUMBER_SELECTION = {
 }
 
 
+def generate_pdf(options):
+    """Run domdiv; raises ValueError with a user-presentable message on unusable options."""
+    buf = BytesIO()
+    options.outfile = buf
+    try:
+        domdiv.main.generate(options)
+    except AssertionError as e:
+        message = str(e)
+        if message.startswith("No cards"):
+            message = (
+                "No cards match these options, try other expansions or another edition"
+            )
+        raise ValueError(message) from e
+    buf.seek(0)
+    return buf
+
+
 class DomDivForm(FlaskForm):
     # Expansions
     expansion_choices, fan_choices = db.get_expansions()
@@ -295,8 +312,8 @@ class DomDivForm(FlaskForm):
             if option == "cardsize":
                 logger.info("handling cardsize")
                 options.size = "unsleeved" if "Unsleeved" in value else "sleeved"
-                options.sleeved_thick = "Thick" in option
-                options.sleeved_thin = "Thin" in option
+                options.sleeved_thick = "Thick" in value
+                options.sleeved_thin = "Thin" in value
             elif option == "pagesize":
                 logger.info("handling pagesize")
                 if value in PAPER_SIZES:
@@ -351,10 +368,4 @@ class DomDivForm(FlaskForm):
         options = self.clean_options()
         if num_pages is not None:
             options.num_pages = num_pages
-
-        buf = BytesIO()
-        options.outfile = buf
-        domdiv.main.generate(options)
-        logger.info("done generation, returning pdf")
-        buf.seek(0)
-        return buf
+        return generate_pdf(options)

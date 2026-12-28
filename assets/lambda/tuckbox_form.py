@@ -45,7 +45,10 @@ class TuckboxForm(FlaskForm):
     preserve_end_aspect = wtf_fields.BooleanField(
         label="Preserve End Image Aspect", default=True
     )
-    fill_colour = wtf_fields.StringField(default="#99FF99")
+    fill_colour = wtf_fields.StringField(
+        default="#99FF99",
+        validators=[validators.Regexp(r"#[0-9a-fA-F]{6}$", message="Must be #RRGGBB")],
+    )
 
     def generate(self, files=None, **kwargs):
         if files is None:
@@ -64,7 +67,7 @@ class TuckboxForm(FlaskForm):
             fIm=files.get("front_image"),
             sIm=files.get("side_image"),
             bIm=files.get("back_image"),
-            eIm=files.get("end_images"),
+            eIm=files.get("end_image"),
             fillColour=fc,
             preserveSideAspect=self["preserve_side_aspect"].data,
             preserveEndAspect=self["preserve_end_aspect"].data,
