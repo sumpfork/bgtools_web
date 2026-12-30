@@ -40,6 +40,9 @@ PAGES = {
 }
 
 flask_app = Flask(__name__)
+# Flask's redirects to the trailing slash would point at the API gateway's own host,
+# since cloudfront doesn't pass on the original one
+flask_app.url_map.strict_slashes = False
 bootstrap = Bootstrap5(flask_app)
 
 secret_key = os.environ["FLASK_SECRET_KEY"]
@@ -190,6 +193,13 @@ def check_request():
                 return jsonify({"error": error})
             flash(error, "danger")
             return redirect(request.path)
+
+
+@flask_app.after_request
+def log_error_response(response):
+    if response.status_code >= 400:
+        logger.info(f"{response.status_code}: {request.method} {request.path!r}")
+    return response
 
 
 @flask_app.route("/", methods=["GET", "POST"])

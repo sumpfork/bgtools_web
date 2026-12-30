@@ -36,6 +36,14 @@ for path in ("/", "/advanced/", "/tuckboxes/", "/chitboxes/", "/preview/tuckboxe
     for junk in ({}, {"0": "x"}):
         assert client.post(path, data=junk).status_code == 400, path
 assert client.post("/no-such-page", data={}).status_code == 404
+for path in ("/advanced", "/tuckboxes", "/chitboxes"):
+    assert client.get(path).status_code == 200, path
+
+log = io.StringIO()
+sink = handlers.logger.add(log, level="INFO")
+client.get("/no-such%0Apage")
+handlers.logger.remove(sink)
+assert r"404: GET '/no-such\npage'" in log.getvalue(), log.getvalue()
 
 assert client.post("/", data=DIVIDERS).status_code == 302
 no_cards = {**DIVIDERS, "edition": "removed"}
